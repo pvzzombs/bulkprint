@@ -7,7 +7,7 @@
 
 #include <dirent.h>
 
-#if defined(_WIN32) && defined(__MINGW32__)
+#if defined(__linux__) || defined(_WIN32) && defined(__MINGW32__)
 
 #include <sys/stat.h>
 
@@ -75,6 +75,19 @@ struct ImageHandler {
 
 */
 
+bool isSlash(char c) {
+  return c == '\\' || c == '/';
+}
+
+char slash() {
+#if defined(__linux__)
+  return '/';
+#elif defined(_WIN32)
+  return '\\';
+#endif
+}
+
+
 std::string getFileNameExtension(std::string fileName) {
   int i = fileName.size() - 1;
   std::string suffix = "";
@@ -85,6 +98,18 @@ std::string getFileNameExtension(std::string fileName) {
   return suffix;
 }
 
+bool isDirectory(std::string path) {
+#if defined(__linux__)
+  struct stat info;
+  if (stat(path.c_str(), &info) != 0) { return false; }
+  return S_ISDIR(info.st_mode);
+#elif defined(_WIN32) && defined(__MINGW32__)
+  struct _stat info;
+  if (_stat(path.c_str(), &info) != 0) { return false; }
+  return (info.st_mode & _S_IFDIR) != 0;
+#endif
+}
+
 std::vector<std::string> returnImageNamesFromDir(std::string dirName) {
   std::vector<std::string> output;
   DIR * dir = opendir(dirName.c_str());
@@ -92,11 +117,11 @@ std::vector<std::string> returnImageNamesFromDir(std::string dirName) {
     return output;
   }
   struct dirent * entry;
-  while (dirName.size() && dirName.back() == '/') {
+  while (dirName.size() && isSlash(dirName.back())) {
     dirName.pop_back();
   }
   while ((entry = readdir(dir)) != nullptr) {
-#if !defined(_WIN32)
+#if defined(__linux__)
     if (entry->d_type == DT_REG) {
       std::string name = entry->d_name;
       std::string suffix = getFileNameExtension(name);
@@ -110,7 +135,7 @@ std::vector<std::string> returnImageNamesFromDir(std::string dirName) {
 #elif defined(_WIN32) && defined(__MINGW32__)
     std::string name = entry->d_name;
     struct _stat info;
-    if (_stat((dirName + "/" + name).c_str(), &info) == 0) {
+    if (_stat((dirName + slash() + name).c_str(), &info) == 0) {
       if (S_ISREG(info.st_mode)) {
         std::string suffix = getFileNameExtension(name);
         if (suffix == "png" || suffix == "jpg" || suffix == "jpeg") {
@@ -200,15 +225,21 @@ Options getDefaultOptions() {
   return out;
 }
 
-std::vector<std::string> getParentDirectory(std::string s) {
-  std::string path = "";
+std::vector<std::string> getParentDirectory(std::string path) {
+  std::string s = path;
   std::vector<std::string> out;
   int i = s.size() - 1;
-  while (i >= 0 && s.at(i) != '/') {
+  while (i >= 0 && isSlash(s.at(i))) {
     i--;
   }
-  out.push_back(s.substr(0, i + 1));
-  out.push_back(s.substr(i + 1, s.size()));
+  if (isDirectory(s.substr(0, i + 1))) {
+    std::cout << "A directory: " << s << std::endl;
+    out.push_back(path);
+    out.push_back("*");
+  } else {
+    out.push_back(s.substr(0, i + 1));
+    out.push_back(s.substr(i + 1, s.size()));
+  }
   return out;
 }
 
@@ -224,12 +255,12 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       std::vector<std::string> imageNames = returnImageNamesFromDir(prop.at(1));
       int i;
       std::string newDirName = prop.at(1);
-      while (newDirName.size() && newDirName.back() == '/') {
+      while (newDirName.size() && isSlash(newDirName.back())) {
         newDirName.pop_back();
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
-        img.path = newDirName + '/' + imageNames.at(i);
+        img.path = newDirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
       }
     } else if (prop.at(0) == "--imgs") {
@@ -238,15 +269,15 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       std::string pattern = strs.at(1);
       std::vector<std::string> imageNames = returnImageNamesFromDir(strs.at(0));
       int i;
-      while (dirName.size() && dirName.back() == '/') {
+      while (dirName.size() && isSlash(dirName.back())) {
         dirName.pop_back();
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
         if (!wildcards::match(imageNames.at(i), pattern)) { continue; }
-        img.path = dirName + '/' + imageNames.at(i);
+        img.path = dirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
-        std::cout << "Selected: " << strs.at(0) << imageNames.at(i) << std::endl;
+        std::cout << "Selected: " << img.path << std::endl;
       }
     } else if (prop.at(0) == "-o") {
       out.pdfName = prop.at(1);
@@ -468,7 +499,7 @@ int main(int argc, char * argv[]) {
       progresscpp::ProgressBar bar(total, 50);
       imageNames = returnImageNamesFromDir(opt.dirName);
       for (int i = 0; i < imageNames.size(); i++) {
-        std::string completePath = opt.dirName + "/" + imageNames.at(i);
+        std::string completePath = opt.dirName + slash() + imageNames.at(i);
         ImageHandler img;
         int channels;
         img.pixels = stbi_load(completePath.c_str(), &(img.width), &(img.height), &channels, 3);

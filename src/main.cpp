@@ -4,6 +4,7 @@
 #include <utility>
 #include <cmath>
 #include <algorithm>
+#include <cstdlib>
 
 #include <dirent.h>
 
@@ -20,7 +21,6 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define IMAGE_MODE_CENTER 0
 #define IMAGE_MODE_ID 1
 #define IMAGE_MODE_SINGLE_CENTER 2
 #define IMAGE_MODE_GROUP_2 3
@@ -38,6 +38,7 @@ struct ImageID {
   int originalWidth;
   int originalHeight;
   unsigned char * pixels;
+  bool modified;
 };
 
 struct Options {
@@ -58,15 +59,6 @@ struct Options {
   int rows;
   int cols;
   int order;
-};
-
-struct ImageHandler {
-  int width;
-  int height;
-  unsigned char * pixels;
-  std::string name;
-  float newWidth;
-  float newHeight;
 };
 
 /*
@@ -206,7 +198,7 @@ float stringToPoints(std::string str) {
 
 Options getDefaultOptions() {
   Options out;
-  out.ImageMode = IMAGE_MODE_CENTER;
+  out.ImageMode = IMAGE_MODE_SINGLE_CENTER;
   out.height = 0;
   out.width = 0;
   out.bheight = false;
@@ -229,11 +221,10 @@ std::vector<std::string> getParentDirectory(std::string path) {
   std::string s = path;
   std::vector<std::string> out;
   int i = s.size() - 1;
-  while (i >= 0 && isSlash(s.at(i))) {
+  while (i >= 0 && !isSlash(path.at(i))) {
     i--;
   }
-  if (isDirectory(s.substr(0, i + 1))) {
-    std::cout << "A directory: " << s << std::endl;
+  if (isDirectory(path)) {
     out.push_back(path);
     out.push_back("*");
   } else {
@@ -260,6 +251,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
+        img.modified = false;
         img.path = newDirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
       }
@@ -267,6 +259,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       std::vector<std::string> strs = getParentDirectory(prop.at(1));
       std::string dirName = strs.at(0);
       std::string pattern = strs.at(1);
+      std::cout << prop.at(1) << " - " << dirName << " - " <<  pattern << std::endl;
       std::vector<std::string> imageNames = returnImageNamesFromDir(strs.at(0));
       int i;
       while (dirName.size() && isSlash(dirName.back())) {
@@ -274,6 +267,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
+        img.modified = false;
         if (!wildcards::match(imageNames.at(i), pattern)) { continue; }
         img.path = dirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
@@ -305,24 +299,28 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       out.groups = std::stoi(prop.at(1));
     } else if (prop.at(0) == "-1b1" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.modified = false;
       img.path = prop.at(1);
       img.width = 72.0f;
       img.height = 72.0f;
       out.ids.push_back(img);
     } else if ((prop.at(0) == "-c" || prop.at(0) == "--img") && (out.ImageMode == IMAGE_MODE_SINGLE_CENTER || out.ImageMode == IMAGE_MODE_GROUP_2 || out.ImageMode == IMAGE_MODE_FIT || out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID)) {
       ImageID img;
+      img.modified = false;
       img.path = prop.at(1);
       img.width = 0.0f;
       img.height = 0.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-2b2" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.modified = false;
       img.path = prop.at(1);
       img.width = 144.0f;
       img.height = 144.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-pp" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.modified = false;
       img.path = prop.at(1);
       img.width = 99.36f;
       img.height = 127.44f;
@@ -358,17 +356,53 @@ int returnMin(int a, int b) {
 }
 
 
-void drawRotatedImageAtCenter(HPDF_Page & page, HPDF_Image & image, float pageWidth, float pageHeight, float w, float h) {
-  float x = (pageWidth - w) / 2;
-  float y = (pageHeight - h) / 2;
+void rotateImage(ImageID &img) {
+  int i, j, c, l, r;
+  unsigned char * buf = (unsigned char *) std::malloc(sizeof(unsigned char) * img.originalWidth * img.originalHeight * 3);
 
-  HPDF_Page_GSave(page);
+  for (i = 0; i < img.originalWidth; i++) {
+    for (j = 0; j < img.originalHeight; j++) {
+      for (c = 0; c < 3; c++) {
+        l = 0;
+        r = 0;
+        
+        l = l * img.originalWidth + i;
+        l = l * img.originalHeight + j;
+        l = l * 3 + c;
 
-  HPDF_Page_Concat(page, 0, -1, 1, 0, x, y + h);
+        r = r * img.originalHeight + j;
+        r = r * img.originalWidth + i;
+        r = r * 3 + c;
 
-  HPDF_Page_DrawImage(page, image, 0, 0, h, w);
+        buf[l] = img.pixels[r];
+      }
+    }
+  }
 
-  HPDF_Page_GRestore(page);
+  std::swap(img.originalWidth, img.originalHeight);
+
+  for (i = 0; i < img.originalHeight; i++) {
+    l = 0; r = img.originalWidth - 1;
+    while (l < r) {
+      for (j = 0; j < 3; j++) {
+        int x = 0;
+        int y = 0;
+
+        x = x * img.originalHeight + i;
+        x = x * img.originalWidth + l;
+        x = x * 3 + j;
+
+        y = y * img.originalHeight + i;
+        y = y * img.originalWidth + r;
+        y = y * 3 + j;
+
+        std::swap(buf[x], buf[y]);
+      }
+      l++; r--;
+    }
+  }
+  stbi_image_free(img.pixels);
+  img.pixels = buf;
 }
 
 std::vector<std::pair<float, float>> initGroup2(float w, float h) {
@@ -431,7 +465,7 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
 
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-21" << std::endl;
+  std::cout << "Bulk Printer v. 2026-11-22" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
   std::cout << "--dir=<path>, -d=<path>: Set directory on default (Center) mode." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
@@ -489,45 +523,11 @@ int main(int argc, char * argv[]) {
   }
 
   std::vector<std::string> imageNames;
-  std::vector<ImageHandler> images;
 
   group2 = initGroup2(paperWidth, paperHeight);
 
+  std::cout << "Loading images..." << std::endl;
   switch (opt.ImageMode) {
-    case IMAGE_MODE_CENTER: {
-      const int total = imageNames.size();
-      progresscpp::ProgressBar bar(total, 50);
-      imageNames = returnImageNamesFromDir(opt.dirName);
-      for (int i = 0; i < imageNames.size(); i++) {
-        std::string completePath = opt.dirName + slash() + imageNames.at(i);
-        ImageHandler img;
-        int channels;
-        img.pixels = stbi_load(completePath.c_str(), &(img.width), &(img.height), &channels, 3);
-        if (!img.pixels) {
-          return 3;
-        }
-        float scale = 1;
-        if (opt.bwidth && opt.bheight) {
-          img.newWidth = opt.width;
-          img.newHeight = opt.height;
-        } else if (opt.bwidth) {
-          scale = opt.width / img.width;
-          img.newWidth = opt.width;
-          img.newHeight = img.height * scale;
-        } else if (opt.bheight) {
-          scale = opt.height / img.height;
-          img.newHeight = opt.height;
-          img.newWidth = img.width * scale;
-        } else {
-          std::cerr << "You forgot to specify target width or height!" << std::endl;
-        }
-        images.push_back(img);
-        ++bar;
-        bar.display();
-      }
-      bar.done();
-      break;
-    }
     case IMAGE_MODE_ID: case IMAGE_MODE_COLLAGE: {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
@@ -608,31 +608,8 @@ int main(int argc, char * argv[]) {
     }
   }
 
-
+  std::cout << "Drawing images..." << std::endl;
   switch (opt.ImageMode) {
-    case IMAGE_MODE_CENTER: {
-      const int total = imageNames.size();
-      progresscpp::ProgressBar bar(total, 50);
-      for (int i = 0; i < imageNames.size(); i++) {
-        float x = (paperWidth - images.at(i).newWidth) / 2;
-        float y = (paperHeight - images.at(i).newHeight) / 2;
-        HPDF_Page page = HPDF_AddPage(pdf);
-
-        HPDF_Page_SetWidth(page, paperWidth);
-        HPDF_Page_SetHeight(page, paperHeight);
-
-        HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, images.at(i).pixels, images.at(i).width, images.at(i).height, HPDF_CS_DEVICE_RGB, 8);
-        if (opt.rotate && images.at(i).newWidth > images.at(i).newHeight) {
-          drawRotatedImageAtCenter(page, image, paperWidth, paperHeight, images.at(i).newHeight, images.at(i).newWidth);
-        } else {
-          HPDF_Page_DrawImage(page, image, x, y, images.at(i).newWidth, images.at(i).newHeight);
-        }
-        ++bar;
-        bar.display();
-      }
-      bar.done();
-      break;
-    }
     case IMAGE_MODE_ID: {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
@@ -691,15 +668,16 @@ int main(int argc, char * argv[]) {
         HPDF_Page_SetWidth(page, paperWidth);
         HPDF_Page_SetHeight(page, paperHeight);
 
-        ImageID img = opt.ids.at(i);
-
-        HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
-
+        ImageID &img = opt.ids.at(i);
         if (opt.rotate && img.width > img.height) {
-          drawRotatedImageAtCenter(page, image, paperWidth, paperHeight, img.height, img.width);
-        } else {
-          HPDF_Page_DrawImage(page, image, x, y, img.width, img.height);
+          rotateImage(img);
+          img.modified = true;
+          std::swap(img.width, img.height);
+          x = (paperWidth - opt.ids.at(i).width) / 2;
+          y = (paperHeight - opt.ids.at(i).height) / 2;
         }
+        HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
+        HPDF_Page_DrawImage(page, image, x, y, img.width, img.height);
         ++bar;
         bar.display();
       }
@@ -813,23 +791,21 @@ int main(int argc, char * argv[]) {
     }
   }
 
-  std::cout << "Saving..." << std::endl;
-  if (images.size() || opt.ids.size()) {
+  if (opt.ids.size()) {
+    std::cout << "Saving..." << std::endl;
     HPDF_SaveToFile(pdf, opt.pdfName.c_str());
   } else {
     std::cout << "Nothing to save, no pictures detected or used..." << std::endl;
   }
   HPDF_Free(pdf);
   switch (opt.ImageMode) {
-    case IMAGE_MODE_CENTER: {
-      for (int i = 0; i < images.size(); i++) {
-        stbi_image_free(images.at(i).pixels);
-      }
-      break;
-    }
     case IMAGE_MODE_ID: case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_FIT: case IMAGE_MODE_COLLAGE: case IMAGE_MODE_GRID: {
       for (int i = 0; i < opt.ids.size(); i++) {
-        stbi_image_free(opt.ids.at(i).pixels);
+        if (opt.ids.at(i).modified) {
+          std::free(opt.ids.at(i).pixels);
+        } else {
+          stbi_image_free(opt.ids.at(i).pixels);
+        }
       }
       break;
     }

@@ -593,6 +593,11 @@ int main(int argc, char * argv[]) {
             float scale = (paperHeight - 2 * opt.margin) / opt.ids.at(i).originalWidth;
             opt.ids.at(i).width = paperHeight - 2 * opt.margin;
             opt.ids.at(i).height = opt.ids.at(i).originalHeight * scale;
+            if (opt.ids.at(i).height > paperWidth) {
+              float scale = (paperWidth - 2 * opt.margin) / opt.ids.at(i).originalHeight;
+              opt.ids.at(i).height = paperWidth - 2 * opt.margin;
+              opt.ids.at(i).width = opt.ids.at(i).originalWidth * scale;
+            }
           } else {
             float scale = (paperWidth - 2 * opt.margin)/ opt.ids.at(i).originalWidth;
             opt.ids.at(i).width = paperWidth - 2 * opt.margin;

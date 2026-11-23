@@ -5,6 +5,7 @@ bulkprint
 *.jpg
 *.jpeg
 *.out
+*.exe
 build
 build/*
 bin

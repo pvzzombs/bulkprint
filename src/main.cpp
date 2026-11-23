@@ -46,7 +46,6 @@ struct Options {
   bool bwidth;
   float height; // In points
   float width; // In points
-  std::string dirName;
   std::string pdfName;
   int ImageMode;
   std::vector<ImageID> ids;
@@ -59,6 +58,7 @@ struct Options {
   int rows;
   int cols;
   int order;
+  float margin;
 };
 
 /*
@@ -99,6 +99,8 @@ bool isDirectory(std::string path) {
   struct _stat info;
   if (_stat(path.c_str(), &info) != 0) { return false; }
   return (info.st_mode & _S_IFDIR) != 0;
+#else
+#error "Not supported!"
 #endif
 }
 
@@ -138,6 +140,8 @@ std::vector<std::string> returnImageNamesFromDir(std::string dirName) {
         } 
       }
     }
+#else
+#error "Not supported!"
 #endif
   }
   closedir(dir);
@@ -203,7 +207,6 @@ Options getDefaultOptions() {
   out.width = 0;
   out.bheight = false;
   out.bwidth = false;
-  out.dirName = ".";
   out.pdfName = "output.pdf";
   out.rotate = false;
   out.help = false;
@@ -214,6 +217,7 @@ Options getDefaultOptions() {
   out.cols = 1;
   out.groups = 100;
   out.order = IMAGE_ORDER_COL;
+  out.margin = 0.0f;
   return out;
 }
 
@@ -239,10 +243,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
   int i;
   for (i = 0; i < cmdLines.size(); i++) {
     std::vector<std::string> prop = getPropertyAndValue(cmdLines.at(i));
-    if (prop.at(0) == "-d" || prop.at(0) == "--dir") {
-      out.dirName = prop.at(1);
-      std::cout << "Dir name is " << prop.at(1) << std::endl; 
-    } else if (prop.at(0) == "--add-dir") {
+    if (prop.at(0) == "--add-dir") {
       std::vector<std::string> imageNames = returnImageNamesFromDir(prop.at(1));
       int i;
       std::string newDirName = prop.at(1);
@@ -345,6 +346,8 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       } else if (prop.at(1) == "col") {
         out.order = IMAGE_ORDER_COL;
       }
+    } else if (prop.at(0) == "--margin" && out.ImageMode == IMAGE_MODE_FIT) {
+      out.margin = stringToPoints(prop.at(1));
     }
   }
   return out;
@@ -465,13 +468,15 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
 
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-22" << std::endl;
+  std::cout << "Bulk Printer v. 2026-11-23" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
-  std::cout << "--dir=<path>, -d=<path>: Set directory on default (Center) mode." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
   std::cout << "  Available modes are id, center, fit, 2, collage, grid." << std::endl;
   std::cout << "    --add-dir=<path>: add folder path containing image (first level, non-depth-recursive)." << std::endl;
   std::cout << "    --imgs=<pattern>: image path containing wildcards (first level, non-depth-recursive)." << std::endl;
+  std::cout << "    --img=<path>, -c=<path>: set single image from path." << std::endl;
+  std::cout << "  On fit:" << std::endl;
+  std::cout << "    --margin=<num>: set margin." << std::endl;
   std::cout << "  On grid:" << std::endl;
   std::cout << "    --cols=<num>: number of columns of images." << std::endl;
   std::cout << "    --rows=<num>: number of rows of images." << std::endl;
@@ -479,8 +484,6 @@ void showHelp() {
   std::cout << "    --major=<type>: row for row-major order, col for col-major order." << std::endl;
   std::cout << "  On collage:" << std::endl;
   std::cout << "    --group=<num>: set collage items count inside paper." << std::endl;
-  std::cout << "  On center, 2:" << std::endl;
-  std::cout << "    --img=<path>, -c=<path>: set single image from path." << std::endl;
   std::cout << "  On id:" << std::endl;
   std::cout << "    -1b1=<path>: 1 by 1 id sized picture from path." << std::endl;
   std::cout << "    -2b2=<path>: 2 by 2 id sized picture from path." << std::endl;
@@ -587,17 +590,17 @@ int main(int argc, char * argv[]) {
 
         if (newHeight <= paperHeight) {
           if (opt.rotate && opt.ids.at(i).originalWidth > opt.ids.at(i).originalHeight) {
-            float scale = paperHeight / opt.ids.at(i).originalWidth;
-            opt.ids.at(i).width = paperHeight;
+            float scale = (paperHeight - 2 * opt.margin) / opt.ids.at(i).originalWidth;
+            opt.ids.at(i).width = paperHeight - 2 * opt.margin;
             opt.ids.at(i).height = opt.ids.at(i).originalHeight * scale;
           } else {
-            float scale = paperWidth / opt.ids.at(i).originalWidth;
-            opt.ids.at(i).width = paperWidth;
+            float scale = (paperWidth - 2 * opt.margin)/ opt.ids.at(i).originalWidth;
+            opt.ids.at(i).width = paperWidth - 2 * opt.margin;
             opt.ids.at(i).height = opt.ids.at(i).originalHeight * scale;
           }
         } else {
-          float scale = paperHeight / opt.ids.at(i).originalHeight;
-          opt.ids.at(i).height = paperHeight;
+          float scale = (paperHeight - 2 * opt.margin) / opt.ids.at(i).originalHeight;
+          opt.ids.at(i).height = paperHeight - 2 * opt.margin;
           opt.ids.at(i).width = opt.ids.at(i).originalWidth * scale;
         }
         ++bar;

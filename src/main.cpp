@@ -31,6 +31,9 @@
 #define IMAGE_ORDER_COL 0
 #define IMAGE_ORDER_ROW 1
 
+#define ALLOC_BY_STBI 0
+#define ALLOC_BY_MALLOC 1
+
 struct ImageID {
   std::string path;
   float height;
@@ -38,7 +41,7 @@ struct ImageID {
   int originalWidth;
   int originalHeight;
   unsigned char * pixels;
-  bool modified;
+  int allocBy;
 };
 
 struct Options {
@@ -59,6 +62,7 @@ struct Options {
   int cols;
   int order;
   float margin;
+  bool border;
 };
 
 /*
@@ -218,6 +222,7 @@ Options getDefaultOptions() {
   out.groups = 100;
   out.order = IMAGE_ORDER_COL;
   out.margin = 0.0f;
+  out.border = false;
   return out;
 }
 
@@ -252,7 +257,6 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
-        img.modified = false;
         img.path = newDirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
       }
@@ -268,7 +272,6 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
-        img.modified = false;
         if (!wildcards::match(imageNames.at(i), pattern)) { continue; }
         img.path = dirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
@@ -300,28 +303,24 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       out.groups = std::stoi(prop.at(1));
     } else if (prop.at(0) == "-1b1" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
-      img.modified = false;
       img.path = prop.at(1);
       img.width = 72.0f;
       img.height = 72.0f;
       out.ids.push_back(img);
     } else if ((prop.at(0) == "-c" || prop.at(0) == "--img") && (out.ImageMode == IMAGE_MODE_SINGLE_CENTER || out.ImageMode == IMAGE_MODE_GROUP_2 || out.ImageMode == IMAGE_MODE_FIT || out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID)) {
       ImageID img;
-      img.modified = false;
       img.path = prop.at(1);
       img.width = 0.0f;
       img.height = 0.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-2b2" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
-      img.modified = false;
       img.path = prop.at(1);
       img.width = 144.0f;
       img.height = 144.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-pp" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
-      img.modified = false;
       img.path = prop.at(1);
       img.width = 99.36f;
       img.height = 127.44f;
@@ -348,6 +347,8 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
     } else if (prop.at(0) == "--margin" && out.ImageMode == IMAGE_MODE_FIT) {
       out.margin = stringToPoints(prop.at(1));
+    } else if (prop.at(0) == "--border") {
+      out.border = true;
     }
   }
   return out;
@@ -358,6 +359,16 @@ int returnMin(int a, int b) {
   return b;
 }
 
+void freeImage(ImageID &img) {
+  switch(img.allocBy) {
+    case ALLOC_BY_STBI:
+      stbi_image_free(img.pixels);
+    break;
+    case ALLOC_BY_MALLOC:
+      std::free(img.pixels);
+    break;
+  }
+}
 
 void rotateImage(ImageID &img) {
   int i, j, c, l, r;
@@ -404,8 +415,25 @@ void rotateImage(ImageID &img) {
       l++; r--;
     }
   }
-  stbi_image_free(img.pixels);
+  freeImage(img);
   img.pixels = buf;
+  img.allocBy = ALLOC_BY_MALLOC;
+}
+
+void addBorder(ImageID &img) {
+  for (int i = 0; i < img.originalHeight; i++) {
+    for (int j = 0; j < img.originalWidth; j++) {
+      if (i == 0 || j == 0 || i == img.originalHeight - 1 || j == img.originalWidth - 1) {
+        for (int c = 0; c < 3; c++) {
+          int index = 0;
+          index = index * img.originalHeight + i;
+          index = index * img.originalWidth + j;
+          index = index * 3 + c;
+          img.pixels[index] = 0;
+        }
+      }
+    }
+  }
 }
 
 std::vector<std::pair<float, float>> initGroup2(float w, float h) {
@@ -468,7 +496,7 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
 
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-23" << std::endl;
+  std::cout << "Bulk Printer v. 2026-11-24" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
   std::cout << "  Available modes are id, center, fit, 2, collage, grid." << std::endl;
@@ -493,6 +521,7 @@ void showHelp() {
   std::cout << "-o=<name>: Name of pdf file." << std::endl;
   std::cout << "--autorotate: Auto rotate pictures." << std::endl;
   std::cout << "--media=<type>: Set paper media size." << std::endl;
+  std::cout << "--border: Set a thin black border." << std::endl;
   std::cout << "----------" << std::endl;
 }
 
@@ -537,6 +566,7 @@ int main(int argc, char * argv[]) {
       for (int i = 0; i < opt.ids.size(); i++) {
         int channels;
         opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
+        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
         if (!opt.ids.at(i).pixels) {
           return 3;
         }
@@ -552,6 +582,7 @@ int main(int argc, char * argv[]) {
       for (int i = 0; i < opt.ids.size(); i++) {
         int channels;
         opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
+        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
         if (!opt.ids.at(i).pixels) {
           return 3;
         }
@@ -581,6 +612,7 @@ int main(int argc, char * argv[]) {
       for (int i = 0; i < opt.ids.size(); i++) {
         int channels;
         opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
+        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
         if (!opt.ids.at(i).pixels) {
           return 3;
         }
@@ -634,6 +666,9 @@ int main(int argc, char * argv[]) {
           x_start = 20;
           y_start = paperHeight - 25 - opt.ids.at(i).height;
         }
+        if (opt.border) {
+          addBorder(opt.ids.at(i));
+        }
         HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, opt.ids.at(i).pixels, opt.ids.at(i).originalWidth, opt.ids.at(i).originalHeight, HPDF_CS_DEVICE_RGB, 8);
         if (opt.ids.at(i).height == 72.0f) {
           for (int j = 0; j < 6; j++) {
@@ -677,9 +712,11 @@ int main(int argc, char * argv[]) {
         HPDF_Page_SetHeight(page, paperHeight);
 
         ImageID &img = opt.ids.at(i);
+        if (opt.border) {
+          addBorder(img);
+        }
         if (opt.rotate && img.width > img.height) {
           rotateImage(img);
-          img.modified = true;
           std::swap(img.width, img.height);
           x = (paperWidth - opt.ids.at(i).width) / 2;
           y = (paperHeight - opt.ids.at(i).height) / 2;
@@ -707,8 +744,11 @@ int main(int argc, char * argv[]) {
           HPDF_Page_SetHeight(page, paperHeight);
           j = 0;
         }
-        const ImageID & img = opt.ids.at(i);
+        ImageID & img = opt.ids.at(i);
         const std::pair<float, float> &pos = group2.at(i);
+        if (opt.border) {
+          addBorder(img);
+        }
 
         HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
         HPDF_Page_DrawImage(page, image, pos.first - img.width / 2.0f, pos.second - img.height / 2.0f, img.width, img.height);
@@ -734,8 +774,11 @@ int main(int argc, char * argv[]) {
           HPDF_Page_SetHeight(page, paperHeight);
           j = 0;
         }
-        const ImageID & img = opt.ids.at(i);
+        ImageID & img = opt.ids.at(i);
         const std::pair<float, float> pos = getPictureCenter(paperWidth, paperHeight, max_pos, j);
+        if (opt.border) {
+          addBorder(img);
+        }
 
         HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
 
@@ -786,7 +829,10 @@ int main(int argc, char * argv[]) {
           j = 0;
         }
         
-        const ImageID & img = opt.ids.at(i);
+        ImageID & img = opt.ids.at(i);
+        if (opt.border) {
+          addBorder(img);
+        }
         HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
         
         HPDF_Page_DrawImage(page, image, coords.at(j).first - img.width / 2.0f, coords.at(j).second - img.height / 2.0f, img.width, img.height);
@@ -809,11 +855,7 @@ int main(int argc, char * argv[]) {
   switch (opt.ImageMode) {
     case IMAGE_MODE_ID: case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_FIT: case IMAGE_MODE_COLLAGE: case IMAGE_MODE_GRID: {
       for (int i = 0; i < opt.ids.size(); i++) {
-        if (opt.ids.at(i).modified) {
-          std::free(opt.ids.at(i).pixels);
-        } else {
-          stbi_image_free(opt.ids.at(i).pixels);
-        }
+        freeImage(opt.ids.at(i));
       }
       break;
     }

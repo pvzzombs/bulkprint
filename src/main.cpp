@@ -27,9 +27,17 @@
 #define IMAGE_MODE_FIT 4
 #define IMAGE_MODE_COLLAGE 5
 #define IMAGE_MODE_GRID 6
+#define IMAGE_MODE_PATTERN 7
 
 #define IMAGE_ORDER_COL 0
 #define IMAGE_ORDER_ROW 1
+
+#define EFFECT_WIDTH 1u
+#define EFFECT_HEIGHT 2u
+#define EFFECT_ROTATE90CW 4u
+#define EFFECT_ROTATE90CCW 8u
+#define EFFECT_ROTATE180 16u
+#define EFFECT_GRAYSCALE 32u
 
 #define ALLOC_BY_STBI 0
 #define ALLOC_BY_MALLOC 1
@@ -42,6 +50,9 @@ struct ImageID {
   int originalHeight;
   unsigned char * pixels;
   int allocBy;
+  unsigned int effect;
+  float effectWidth = 0;
+  float effectHeight = 0;
 };
 
 struct Options {
@@ -63,6 +74,8 @@ struct Options {
   int order;
   float margin;
   bool border;
+  std::vector<int> rowVector;
+  int rowVectorSum;
 };
 
 /*
@@ -223,6 +236,7 @@ Options getDefaultOptions() {
   out.order = IMAGE_ORDER_COL;
   out.margin = 0.0f;
   out.border = false;
+  out.rowVectorSum = 0;
   return out;
 }
 
@@ -239,6 +253,63 @@ std::vector<std::string> getParentDirectory(std::string path) {
   } else {
     out.push_back(s.substr(0, i + 1));
     out.push_back(s.substr(i + 1, s.size()));
+  }
+  return out;
+}
+
+void applyEffect(std::vector<ImageID> &ids, unsigned int effect, std::vector<std::pair<int, int>> targets, float e) {
+  std::pair<int, int> t;
+  for (int i = 0; i < targets.size(); i++) {
+    t = targets.at(i);
+    for (int j = t.first - 1; j < t.second; j++) {
+      ids.at(j).effect |= effect;
+      if (effect == EFFECT_WIDTH) {
+        ids.at(j).effectWidth = e;
+      } else if (effect == EFFECT_HEIGHT) {
+        ids.at(j).effectHeight = e;
+      }
+    }
+  }
+}
+
+std::vector<std::pair<int, int>> parseRanges(std::string str) {
+  std::vector<std::pair<int, int>> out;
+  int i = 0;
+  char c;
+  std::pair<int, int> r;
+  int t = 0;
+  r.first = 0;
+  r.second = 0;
+  while (i < str.size()) {
+    c = str.at(i);
+    if (c == ',') {
+      if (r.second == 0) {
+        r.second = r.first;
+      }
+      out.push_back(r); 
+      t = 0;
+      r.first = 0;
+      r.second = 0;
+      i++;
+      continue;
+    } else if (c == '-') {
+      t = 1;
+      i++;
+      continue;
+    }
+    if (t == 0) {
+      r.first = r.first * 10 + (c - '0');
+    } else if (t == 1) {
+      r.second = r.second * 10 + (c - '0');
+    }
+    i++;
+  }
+  if (r.first) {
+    if (r.second == 0) { r.second = r.first; }
+    out.push_back(r);
+  }
+  for (i = 0; i < out.size(); i++) {
+    std::cout << i << " range: " << out.at(i).first << ", " << out.at(i).second << std::endl;
   }
   return out;
 }
@@ -272,6 +343,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       }
       for (i = 0; i < imageNames.size(); i++) {
         ImageID img;
+        img.effect = 0;
         if (!wildcards::match(imageNames.at(i), pattern)) { continue; }
         img.path = dirName + slash() + imageNames.at(i);
         out.ids.push_back(img);
@@ -298,29 +370,35 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
         out.ImageMode = IMAGE_MODE_COLLAGE;
       } else if (prop.at(1) == "grid") {
         out.ImageMode = IMAGE_MODE_GRID;
+      } else if (prop.at(1) == "pattern") {
+        out.ImageMode = IMAGE_MODE_PATTERN;
       }
-    } if (prop.at(0) == "--group" && (out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID)) {
+    } if (prop.at(0) == "--group" && (out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID || out.ImageMode == IMAGE_MODE_PATTERN)) {
       out.groups = std::stoi(prop.at(1));
     } else if (prop.at(0) == "-1b1" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.effect = 0;
       img.path = prop.at(1);
       img.width = 72.0f;
       img.height = 72.0f;
       out.ids.push_back(img);
     } else if ((prop.at(0) == "-c" || prop.at(0) == "--img") && (out.ImageMode == IMAGE_MODE_SINGLE_CENTER || out.ImageMode == IMAGE_MODE_GROUP_2 || out.ImageMode == IMAGE_MODE_FIT || out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID)) {
       ImageID img;
+      img.effect = 0;
       img.path = prop.at(1);
       img.width = 0.0f;
       img.height = 0.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-2b2" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.effect = 0;
       img.path = prop.at(1);
       img.width = 144.0f;
       img.height = 144.0f;
       out.ids.push_back(img);
     } else if (prop.at(0) == "-pp" && out.ImageMode == IMAGE_MODE_ID) {
       ImageID img;
+      img.effect = 0;
       img.path = prop.at(1);
       img.width = 99.36f;
       img.height = 127.44f;
@@ -335,8 +413,28 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
         out.mediaWidth = 595.44f;
         out.mediaHeight = 841.68f;
       }
-    } else if (prop.at(0) == "--rows" && out.ImageMode == IMAGE_MODE_GRID) {
-      out.rows = std::stoi(prop.at(1));
+    } else if (prop.at(0) == "--rows" && (out.ImageMode == IMAGE_MODE_GRID || out.ImageMode == IMAGE_MODE_PATTERN)) {
+      if (out.ImageMode == IMAGE_MODE_GRID) {
+        out.rows = std::stoi(prop.at(1));
+      } else if (out.ImageMode == IMAGE_MODE_PATTERN) {
+        std::vector<int> csv;
+        int num = 0;
+        int i = 0;
+        while (i < prop.at(1).size()) {
+          char c = prop.at(1).at(i);
+          if (c == ',') {
+            out.rowVectorSum += num;
+            csv.push_back(num);
+            num = 0;
+          } else {
+            num = num * 10 + (c - '0');
+          }
+          i++;
+        }
+        out.rowVectorSum += num;
+        csv.push_back(num);
+        out.rowVector = csv;
+      }
     } else if (prop.at(0) == "--cols" && out.ImageMode == IMAGE_MODE_GRID) {
       out.cols = std::stoi(prop.at(1));
     } else if (prop.at(0) == "--major" && out.ImageMode == IMAGE_MODE_GRID) {
@@ -349,6 +447,39 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       out.margin = stringToPoints(prop.at(1));
     } else if (prop.at(0) == "--border") {
       out.border = true;
+    } else if (prop.at(0) == "--effect") {
+      std::string effectType;
+      int i = 0;
+      char c;
+      std::string effectProp;
+      while (i < prop.at(1).size()) {
+        c = prop.at(1).at(i);
+        if (c == ',') {
+          i++;
+          while (i < prop.at(1).size()) {
+            c = prop.at(1).at(i);
+            if (c == ':') { break; }
+            effectProp += c;
+            i++;
+          }
+        } else if (c == ':') {
+          std::vector<std::pair<int, int>> targets = parseRanges(prop.at(1).substr(i + 1, prop.at(1).size()));
+          std::cout << effectType << ", " << effectProp << std::endl;
+          if (effectType == "width") {
+            applyEffect(out.ids, EFFECT_WIDTH, targets, stringToPoints(effectProp));
+          } else if (effectType == "height") {
+            applyEffect(out.ids, EFFECT_HEIGHT, targets, stringToPoints(effectProp));
+          } else if (effectType == "r90cw") {
+            applyEffect(out.ids, EFFECT_ROTATE90CW, targets, 0);
+          } else if (effectType == "r90ccw") {
+            applyEffect(out.ids, EFFECT_ROTATE90CCW, targets, 0);
+          }
+          break;
+        } else {
+          effectType += c;
+          i++;
+        }
+      }
     }
   }
   return out;
@@ -481,6 +612,27 @@ std::vector<std::pair<float, float>> initGridRowMajor(float w, float h, float c,
   return out;
 }
 
+std::vector<std::pair<float, float>> initPatternRowMajor(float w, float h, std::vector<int> r) {
+  std::vector<std::pair<float, float>> out;
+  float stepx;
+  float stepy = h / r.size() / 2;
+  float startx = stepx;
+  float starty = stepy + (stepy + stepy) * (r.size() - 1);
+  for (int j = 0; j < r.size(); j++) {
+    if (r.at(j) != 0) {
+      stepx = w / r.at(j) / 2;
+      startx = stepx;
+    }
+    for (int i = 0; i < r.at(j); i++) {
+      out.push_back(std::make_pair(startx, starty));
+      std::cout << "g: " << startx << ", " << starty << std::endl;
+      startx = startx + stepx + stepx;
+    }
+    starty = starty - stepy - stepy;
+  }
+  return out;
+}
+
 std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
   int cols = std::ceil(std::sqrt(n * W / H));
   int rows = (n + cols - 1) / cols;
@@ -496,13 +648,16 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
 
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-24" << std::endl;
+  std::cout << "Bulk Printer v. 2026-11-26 (Under development)" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
-  std::cout << "  Available modes are id, center, fit, 2, collage, grid." << std::endl;
+  std::cout << "  Available modes are id, center, fit, 2, collage, grid, pattern." << std::endl;
   std::cout << "    --add-dir=<path>: add folder path containing image (first level, non-depth-recursive)." << std::endl;
   std::cout << "    --imgs=<pattern>: image path containing wildcards (first level, non-depth-recursive)." << std::endl;
   std::cout << "    --img=<path>, -c=<path>: set single image from path." << std::endl;
+  std::cout << "  On pattern:" << std::endl;
+  std::cout << "    --rows=<nums>: number of columns per row." << std::endl;
+  std::cout << "    --group=<num>: number of of images in the paper." << std::endl;
   std::cout << "  On fit:" << std::endl;
   std::cout << "    --margin=<num>: set margin." << std::endl;
   std::cout << "  On grid:" << std::endl;
@@ -522,6 +677,7 @@ void showHelp() {
   std::cout << "--autorotate: Auto rotate pictures." << std::endl;
   std::cout << "--media=<type>: Set paper media size." << std::endl;
   std::cout << "--border: Set a thin black border." << std::endl;
+  std::cout << "--effect=<name>:<images>: Apply effects." << std::endl;
   std::cout << "----------" << std::endl;
 }
 
@@ -576,7 +732,7 @@ int main(int argc, char * argv[]) {
       bar.done();
       break;
     }
-    case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_GRID: {
+    case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_GRID: case IMAGE_MODE_PATTERN: {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
       for (int i = 0; i < opt.ids.size(); i++) {
@@ -598,7 +754,7 @@ int main(int argc, char * argv[]) {
           opt.ids.at(i).height = opt.height;
           opt.ids.at(i).width = opt.ids.at(i).originalWidth * scale;
         } else {
-          std::cerr << "You forgot to specify target width or height!" << std::endl;
+          //std::cerr << "You forgot to specify target width or height!" << std::endl;
         }
         ++bar;
         bar.display();
@@ -645,6 +801,35 @@ int main(int argc, char * argv[]) {
       }
       bar.done();
       break;
+    }
+  }
+
+  std::cout << "Applying effects..." << std::endl;
+  for (auto &e: opt.ids) {
+    if (e.effect & EFFECT_WIDTH && e.effect & EFFECT_HEIGHT) {
+      e.width = e.effectWidth;
+      e.height = e.effectHeight;
+    } else if (e.effect & EFFECT_WIDTH) {
+      float scale = e.effectWidth / e.originalWidth;
+      e.width = e.effectWidth;
+      e.height = e.originalHeight * scale;
+      std::cout << "------------------" << e.width << ", " << e.height << std::endl;
+    } else if (e.effect & EFFECT_HEIGHT) {
+      float scale = e.effectHeight / e.originalHeight;
+      e.height = e.effectHeight;
+      e.width = e.originalWidth * scale;
+    }
+
+    if (e.effect & EFFECT_ROTATE90CW || (opt.rotate && e.width > e.height)) {
+      rotateImage(e);
+      std::swap(e.width, e.height);
+    }
+
+    if (e.effect & EFFECT_ROTATE90CCW) {
+      rotateImage(e);
+      rotateImage(e);
+      rotateImage(e);
+      std::swap(e.width, e.height);
     }
   }
 
@@ -715,12 +900,7 @@ int main(int argc, char * argv[]) {
         if (opt.border) {
           addBorder(img);
         }
-        if (opt.rotate && img.width > img.height) {
-          rotateImage(img);
-          std::swap(img.width, img.height);
-          x = (paperWidth - opt.ids.at(i).width) / 2;
-          y = (paperHeight - opt.ids.at(i).height) / 2;
-        }
+        
         HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
         HPDF_Page_DrawImage(page, image, x, y, img.width, img.height);
         ++bar;
@@ -794,7 +974,7 @@ int main(int argc, char * argv[]) {
           opt.ids.at(i).height = opt.height;
           opt.ids.at(i).width = opt.ids.at(i).originalWidth * scale;
         } else {
-          std::cerr << "You forgot to specify target width or height!" << std::endl;
+          //std::cerr << "You forgot to specify target width or height!" << std::endl;
         }
 
         HPDF_Page_DrawImage(page, image, pos.first - img.width / 2.0f, pos.second - img.height / 2.0f, img.width, img.height);
@@ -843,6 +1023,40 @@ int main(int argc, char * argv[]) {
       bar.done();
       break;
     }
+    case IMAGE_MODE_PATTERN: {
+      std::vector<std::pair<float, float>> coords;
+      int imageCount = returnMin(opt.groups, opt.rowVectorSum);
+      int j = 0;
+      int total = opt.ids.size();
+      progresscpp::ProgressBar bar(total, 50);
+      HPDF_Page page = HPDF_AddPage(pdf);
+      HPDF_Page_SetWidth(page, paperWidth);
+      HPDF_Page_SetHeight(page, paperHeight);
+
+      coords = initPatternRowMajor(paperWidth, paperHeight, opt.rowVector);
+
+      for (int i = 0; i < opt.ids.size(); i++) {
+        if (j == imageCount) {
+          page = HPDF_AddPage(pdf);
+          HPDF_Page_SetWidth(page, paperWidth);
+          HPDF_Page_SetHeight(page, paperHeight);
+          j = 0;
+        }
+        
+        ImageID & img = opt.ids.at(i);
+        if (opt.border) {
+          addBorder(img);
+        }
+        HPDF_Image image = HPDF_LoadRawImageFromMem(pdf, img.pixels, img.originalWidth, img.originalHeight, HPDF_CS_DEVICE_RGB, 8);
+        
+        HPDF_Page_DrawImage(page, image, coords.at(j).first - img.width / 2.0f, coords.at(j).second - img.height / 2.0f, img.width, img.height);
+        j++;
+        ++bar;
+        bar.display();
+      }
+      bar.done();
+      break;
+    }
   }
 
   if (opt.ids.size()) {
@@ -853,7 +1067,7 @@ int main(int argc, char * argv[]) {
   }
   HPDF_Free(pdf);
   switch (opt.ImageMode) {
-    case IMAGE_MODE_ID: case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_FIT: case IMAGE_MODE_COLLAGE: case IMAGE_MODE_GRID: {
+    case IMAGE_MODE_ID: case IMAGE_MODE_SINGLE_CENTER: case IMAGE_MODE_GROUP_2: case IMAGE_MODE_FIT: case IMAGE_MODE_COLLAGE: case IMAGE_MODE_GRID: case IMAGE_MODE_PATTERN: {
       for (int i = 0; i < opt.ids.size(); i++) {
         freeImage(opt.ids.at(i));
       }

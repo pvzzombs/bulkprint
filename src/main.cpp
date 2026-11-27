@@ -38,6 +38,7 @@
 #define EFFECT_ROTATE90CCW 8u
 #define EFFECT_ROTATE180 16u
 #define EFFECT_GRAYSCALE 32u
+#define EFFECT_BORDER 64u
 
 #define ALLOC_BY_STBI 0
 #define ALLOC_BY_MALLOC 1
@@ -272,7 +273,7 @@ void applyEffect(std::vector<ImageID> &ids, unsigned int effect, std::vector<std
   }
 }
 
-std::vector<std::pair<int, int>> parseRanges(std::string str) {
+std::vector<std::pair<int, int>> parseRanges(std::string str, int s) {
   std::vector<std::pair<int, int>> out;
   int i = 0;
   char c;
@@ -285,6 +286,8 @@ std::vector<std::pair<int, int>> parseRanges(std::string str) {
     if (c == ',') {
       if (r.second == 0) {
         r.second = r.first;
+      } else if(r.second > s) {
+        r.second = s;
       }
       out.push_back(r); 
       t = 0;
@@ -305,7 +308,11 @@ std::vector<std::pair<int, int>> parseRanges(std::string str) {
     i++;
   }
   if (r.first) {
-    if (r.second == 0) { r.second = r.first; }
+    if (r.second == 0) {
+      r.second = r.first;
+    } else if (r.second > s) {
+      r.second = s;
+    }
     out.push_back(r);
   }
   for (i = 0; i < out.size(); i++) {
@@ -382,7 +389,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
       img.width = 72.0f;
       img.height = 72.0f;
       out.ids.push_back(img);
-    } else if ((prop.at(0) == "-c" || prop.at(0) == "--img") && (out.ImageMode == IMAGE_MODE_SINGLE_CENTER || out.ImageMode == IMAGE_MODE_GROUP_2 || out.ImageMode == IMAGE_MODE_FIT || out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID)) {
+    } else if ((prop.at(0) == "-c" || prop.at(0) == "--img") && (out.ImageMode == IMAGE_MODE_SINGLE_CENTER || out.ImageMode == IMAGE_MODE_GROUP_2 || out.ImageMode == IMAGE_MODE_FIT || out.ImageMode == IMAGE_MODE_COLLAGE || out.ImageMode == IMAGE_MODE_GRID || out.ImageMode == IMAGE_MODE_PATTERN)) {
       ImageID img;
       img.effect = 0;
       img.path = prop.at(1);
@@ -463,7 +470,7 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
             i++;
           }
         } else if (c == ':') {
-          std::vector<std::pair<int, int>> targets = parseRanges(prop.at(1).substr(i + 1, prop.at(1).size()));
+          std::vector<std::pair<int, int>> targets = parseRanges(prop.at(1).substr(i + 1, prop.at(1).size()), out.ids.size());
           std::cout << effectType << ", " << effectProp << std::endl;
           if (effectType == "width") {
             applyEffect(out.ids, EFFECT_WIDTH, targets, stringToPoints(effectProp));
@@ -473,6 +480,12 @@ Options getOptionsFromCommandLine(std::vector<std::string> cmdLines) {
             applyEffect(out.ids, EFFECT_ROTATE90CW, targets, 0);
           } else if (effectType == "r90ccw") {
             applyEffect(out.ids, EFFECT_ROTATE90CCW, targets, 0);
+          } else if (effectType == "r180") {
+            applyEffect(out.ids, EFFECT_ROTATE180, targets, 0);
+          } else if (effectType == "gray") {
+            applyEffect(out.ids, EFFECT_GRAYSCALE, targets, 0);
+          } else if (effectType == "border") {
+            applyEffect(out.ids, EFFECT_BORDER, targets, 0);
           }
           break;
         } else {
@@ -498,6 +511,28 @@ void freeImage(ImageID &img) {
     case ALLOC_BY_MALLOC:
       std::free(img.pixels);
     break;
+  }
+}
+
+void grayImage(ImageID &img) {
+  for (int i = 0; i < img.originalHeight; i++) {
+    for (int j = 0; j < img.originalWidth; j++) {
+      float r, g, b;
+      int c = 0;
+      c = c * img.originalHeight + i;
+      c = c * img.originalWidth + j;
+      c = c * 3 + 0;
+      r = float(img.pixels[c]) * 0.299f;
+      c = c + 1;
+      g = float(img.pixels[c]) * 0.587f;
+      c = c + 1;
+      b = float(img.pixels[c]) * 0.114f;
+      img.pixels[c] = r + g + b;
+      c = c - 1;
+      img.pixels[c] = r + g + b;
+      c = c - 1;
+      img.pixels[c] = r + g + b;
+    }
   }
 }
 
@@ -648,7 +683,7 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
 
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-26 (Under development)" << std::endl;
+  std::cout << "Bulk Printer v. 2026-11-27 (Under development)" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
   std::cout << "  Available modes are id, center, fit, 2, collage, grid, pattern." << std::endl;
@@ -830,6 +865,19 @@ int main(int argc, char * argv[]) {
       rotateImage(e);
       rotateImage(e);
       std::swap(e.width, e.height);
+    }
+
+    if (e.effect & EFFECT_ROTATE180) {
+      rotateImage(e);
+      rotateImage(e);
+    }
+
+    if (e.effect & EFFECT_GRAYSCALE) {
+      grayImage(e);
+    }
+
+    if (e.effect & EFFECT_BORDER) {
+      addBorder(e);
     }
   }
 

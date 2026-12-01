@@ -20,6 +20,8 @@
 #include "ProgressBar.hpp"
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+#define twp_IMPLEMENTATION
+#include "tiny_webp.h"
 
 #define IMAGE_MODE_ID 1
 #define IMAGE_MODE_SINGLE_CENTER 2
@@ -42,6 +44,7 @@
 
 #define ALLOC_BY_STBI 0
 #define ALLOC_BY_MALLOC 1
+#define ALLOC_BY_TWP 2
 
 struct ImageID {
   std::string path;
@@ -137,7 +140,7 @@ std::vector<std::string> returnImageNamesFromDir(std::string dirName) {
     if (entry->d_type == DT_REG) {
       std::string name = entry->d_name;
       std::string suffix = getFileNameExtension(name);
-      if (suffix == "png" || suffix == "jpg" || suffix == "jpeg") {
+      if (suffix == "png" || suffix == "jpg" || suffix == "jpeg" || suffix == "webp") {
         output.push_back(name);
         std::cout << "An image: " << name << std::endl; 
       } else {
@@ -511,6 +514,9 @@ void freeImage(ImageID &img) {
     case ALLOC_BY_MALLOC:
       std::free(img.pixels);
     break;
+    case ALLOC_BY_TWP:
+      std::free(img.pixels);
+    break;
   }
 }
 
@@ -681,9 +687,35 @@ std::pair<float, float> getPictureCenter (float W, float H, int n, int index) {
   return out;
 }
 
+void loadImage(ImageID &img) {
+  std::string suffix;
+  int i = img.path.size() - 1;
+  int channels;
+  while(i >= 0) {
+    if (img.path.at(i) == '.') {
+      break;
+    }
+    suffix = img.path.at(i) + suffix;
+    i--;
+  }
+  if (suffix == "png" || suffix == "jpeg" || suffix == "jpg") {
+    img.pixels = stbi_load(img.path.c_str(), &img.originalWidth, &img.originalHeight, &channels, 3);
+    img.allocBy = ALLOC_BY_STBI;
+  } else if (suffix == "webp") {
+    img.pixels = twp_read(img.path.c_str(), &img.originalWidth, &img.originalHeight, twp_FORMAT_RGB, 0);
+    img.allocBy = ALLOC_BY_TWP;
+  } else {
+    img.pixels = NULL; 
+  }
+  if (img.pixels == NULL) {
+    std::cerr << "Error Loading Image! " << img.path << std::endl;
+    std::exit(3);
+  }
+}
+
 void showHelp() {
   std::cout << "----------" << std::endl;
-  std::cout << "Bulk Printer v. 2026-11-27 (Under development)" << std::endl;
+  std::cout << "Bulk Printer v. 2026-12-01 (Under development)" << std::endl;
   std::cout << "--help: Show this help..." << std::endl;
   std::cout << "--mode=<type>, -m=<type>: Set operation mode." << std::endl;
   std::cout << "  Available modes are id, center, fit, 2, collage, grid, pattern." << std::endl;
@@ -755,12 +787,7 @@ int main(int argc, char * argv[]) {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
       for (int i = 0; i < opt.ids.size(); i++) {
-        int channels;
-        opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
-        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
-        if (!opt.ids.at(i).pixels) {
-          return 3;
-        }
+        loadImage(opt.ids.at(i));
         ++bar;
         bar.display();
       }
@@ -771,12 +798,7 @@ int main(int argc, char * argv[]) {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
       for (int i = 0; i < opt.ids.size(); i++) {
-        int channels;
-        opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
-        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
-        if (!opt.ids.at(i).pixels) {
-          return 3;
-        }
+        loadImage(opt.ids.at(i));
         if (opt.bwidth && opt.bheight) {
           opt.ids.at(i).width = opt.width;
           opt.ids.at(i).height = opt.height;
@@ -801,12 +823,7 @@ int main(int argc, char * argv[]) {
       const int total = opt.ids.size();
       progresscpp::ProgressBar bar(total, 50);
       for (int i = 0; i < opt.ids.size(); i++) {
-        int channels;
-        opt.ids.at(i).pixels = stbi_load(opt.ids.at(i).path.c_str(), &(opt.ids.at(i).originalWidth), &(opt.ids.at(i).originalHeight), &channels, 3);
-        opt.ids.at(i).allocBy = ALLOC_BY_STBI;
-        if (!opt.ids.at(i).pixels) {
-          return 3;
-        }
+        loadImage(opt.ids.at(i));
           
         float testScale = paperWidth / opt.ids.at(i).originalWidth;
         float newHeight = opt.ids.at(i).originalHeight * testScale;

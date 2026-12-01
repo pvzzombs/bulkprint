@@ -4,6 +4,7 @@ bulkprint
 *.png
 *.jpg
 *.jpeg
+*.webp
 *.out
 *.exe
 build
